@@ -43,6 +43,7 @@ class Checkout extends Component {
 						<ContactData
 							ingredients={this.state.ingredients}
 							totalPrice={this.state.totalPrice}
+							token={this.props.token}
 							{...props}
 						/>
 					)}

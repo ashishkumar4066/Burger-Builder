@@ -6,6 +6,10 @@ import Button from '../../components/UI/Button/Button';
 import classes from './Auth.module.css';
 import Spinner from '../../components/UI/Spinner/Spinner';
 
+const API_KEY = process.env.REACT_APP_FIREBASE_API_KEY;
+const AUTH_ENDPOINT = 'https://identitytoolkit.googleapis.com/v1/accounts:';
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 class Auth extends Component {
 	state = {
 		controls: {
@@ -40,8 +44,6 @@ class Auth extends Component {
 		},
 		isSignup: true,
 		loading: false,
-		token: null,
-		userId: null,
 		error: null
 	};
 
@@ -51,8 +53,22 @@ class Auth extends Component {
 			return true;
 		}
 
+		const trimmedValue = typeof value === 'string' ? value.trim() : value;
+
 		if (rules.required) {
-			isValid = value.trim() !== '' && isValid;
+			isValid = trimmedValue !== '' && isValid;
+		}
+
+		if (rules.isEmail) {
+			isValid = EMAIL_PATTERN.test(trimmedValue) && isValid;
+		}
+
+		if (rules.minLength) {
+			isValid = value.length >= rules.minLength && isValid;
+		}
+
+		if (rules.maxLength) {
+			isValid = value.length <= rules.maxLength && isValid;
 		}
 
 		return isValid;
@@ -73,18 +89,26 @@ class Auth extends Component {
 		};
 		this.setState({ controls: updatedControls });
 	};
-	checkAuthTimeout = expirationTime => {
-		setTimeout(this.setState({ token: null, userId: null }), expirationTime);
-	};
 	submitHandler = event => {
 		event.preventDefault();
-		this.setState({ loading: true });
-		let url =
-			'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=';
-		if (this.state.isSignup) {
-			url =
-				'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=';
+
+		if (!this.formIsValid()) {
+			return;
 		}
+
+		if (!API_KEY) {
+			this.setState({
+				loading: false,
+				error:
+					'Missing Firebase API key. Set REACT_APP_FIREBASE_API_KEY in .env.local and restart the dev server.'
+			});
+			return;
+		}
+
+		this.setState({ loading: true, error: null });
+
+		const endpoint = this.state.isSignup ? 'signUp' : 'signInWithPassword';
+		const url = `${AUTH_ENDPOINT}${endpoint}?key=${API_KEY}`;
 		const authData = {
 			email: this.state.controls.email.value,
 			password: this.state.controls.password.value,
@@ -94,24 +118,38 @@ class Auth extends Component {
 		axios
 			.post(url, authData)
 			.then(response => {
-				this.setState({
-					loading: false,
-					token: response.data.idToken,
-					userId: response.data.localId
-				});
+				this.setState({ loading: false });
 
-				this.checkAuthTimeout(response.data.expiresIn);
+				// Hand the token to App, which owns the auth state and the
+				// expiry timer, then leave the auth screen.
+				this.props.onAuthSuccess({
+					token: response.data.idToken,
+					userId: response.data.localId,
+					expiresIn: response.data.expiresIn
+				});
+				this.props.history.replace('/');
 			})
 			.catch(error => {
-				this.setState({ error: error });
-				console.log(this.state.error);
+				const message =
+					(error.response &&
+						error.response.data &&
+						error.response.data.error &&
+						error.response.data.error.message) ||
+					error.message ||
+					'Authentication failed. Please try again.';
+				this.setState({ loading: false, error: message });
 			});
 	};
 	switchAuthHandler = () => {
 		this.setState(prevstate => {
-			return { isSignup: !prevstate.isSignup };
+			return { isSignup: !prevstate.isSignup, error: null };
 		});
 	};
+	formIsValid() {
+		return Object.keys(this.state.controls).every(
+			key => this.state.controls[key].valid
+		);
+	}
 	render() {
 		const formElementsArray = [];
 		for (let key in this.state.controls) {
@@ -138,7 +176,9 @@ class Auth extends Component {
 				<h1>{this.state.isSignup ? 'SignUp' : 'SignIn'}</h1>
 				<form onSubmit={this.submitHandler}>
 					{form}
-					<Button btnType="Success">SUBMIT</Button>
+					<Button btnType="Success" disabled={!this.formIsValid()}>
+						SUBMIT
+					</Button>
 				</form>
 				<Button btnType="Danger" clicked={this.switchAuthHandler}>
 					SWITCH TO {this.state.isSignup ? 'SIGNIN' : 'SIGNUP'}
@@ -149,11 +189,15 @@ class Auth extends Component {
 			formSubmit = <Spinner />;
 		}
 
+		let errorMessage = null;
+		if (this.state.error) {
+			errorMessage = <p className={classes.Error}>{this.state.error}</p>;
+		}
+
 		return (
 			<div className={classes.Auth}>
+				{errorMessage}
 				{formSubmit}
-				{/* <Route to={'/orders/'+this.state.token} exact component={Orders} /> */}
-				{/* <Orders token={this.state.token} /> */}
 			</div>
 		);
 	}
